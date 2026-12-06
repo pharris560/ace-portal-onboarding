@@ -74,7 +74,7 @@
           h('a', { class: 'text-sm underline neon-text-subtle', href: 'email-setup.html', target: '_blank', rel: 'noopener' }, 'Setup guide for new users'),
           btn('↻ Refresh', load))),
       h('p', { class: 'text-base text-gray-500 mb-4' }, 'Create @flyace.org addresses in Google Workspace. Each new person gets a welcome email at their personal address and a temporary password by text. Passwords are never shown or stored here.'),
-      banner ? h('div', { id: 'ea-banner', class: 'rounded-xl p-3 mb-4 text-base flex items-start justify-between gap-3', style: 'border:1px solid #22c55e;color:#86efac' },
+      banner ? h('div', { id: 'ea-banner', class: 'rounded-xl p-3 mb-4 text-base flex items-start justify-between gap-3', style: 'border:2px solid #15803d;background:#dcfce7;color:#14532d;font-weight:600' },
         h('span', {}, banner), btn('Dismiss', () => { banner = null; render(); }, 'text-gray-400')) : null,
       renderNewAccount(),
       renderFind(),
