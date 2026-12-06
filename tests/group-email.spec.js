@@ -36,6 +36,7 @@ async function setup(page, { scanDelay = 0, attachResult } = {}) {
   await page.fill('#login-password', 'secret-pw-1');
   await page.click('#login-submit-btn');
   await expect(page.locator('#view-dashboard')).toBeVisible();
+  await page.locator('#sidebar [data-nav="Admissions Pipeline"]').click();
   await expect(page.locator('#student-count')).toContainText('match the filters');
   return calls;
 }

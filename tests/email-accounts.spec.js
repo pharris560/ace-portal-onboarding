@@ -35,6 +35,7 @@ async function signIn(page, pw = 'secret-pw-1') {
   await page.fill('#login-email', 'pam@example.com');
   await page.fill('#login-password', pw);
   await page.click('#login-submit-btn');
+  if (pw !== 'wrong') await page.locator('#sidebar [data-nav="Email Accounts"]').click();   /* one card at a time: pick it in the sidebar */
 }
 
 test('admin sign-in is verified by the server and unlocks the email card', async ({ page }) => {
@@ -279,4 +280,26 @@ test('the card and its sidebar link are named Create Email Accounts', async ({ p
   await signIn(page);
   await expect(page.locator('#email-accounts-card h3')).toHaveText('Create Email Accounts');
   await expect(page.locator('#sidebar [data-nav="Email Accounts"]')).toContainText('Create Email Accounts');
+});
+
+test('sidebar shows ONE card at a time: only the chosen section is visible', async ({ page }) => {
+  await stub(page);
+  const j = (o, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(o) });
+  await page.route('**/.netlify/functions/base-info', (r) => r.fulfill(j({ name: '2026 - 2027 ACE Student Enrollment', source: 'airtable' })));
+  await page.route('**/.netlify/functions/email-admin', (r) => r.fulfill(j({ accounts: [], candidates: { staff: [], board: [] }, roleKeys: {}, licensesUsed: 0, licenseLimit: 300 })));
+  await page.route(/cdn\.tailwindcss\.com|fonts\.googleapis\.com|fonts\.gstatic\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/plain', body: '' }));
+  await signIn(page);                                   /* signIn picks "Email Accounts" */
+  await expect(page.locator('#email-accounts-card')).toBeVisible();
+  await expect(page.locator('#student-search')).toBeHidden();
+  await expect(page.locator('#admin-coverage-schedule')).toBeHidden();
+  await expect(page.locator('#activity-feed')).toBeHidden();
+  await expect(page.locator('#base-banner')).toBeHidden();
+  await page.locator('#sidebar [data-nav="Recent Activity"]').click();
+  await expect(page.locator('#activity-feed')).toBeVisible();
+  await expect(page.locator('#email-accounts-card')).toBeHidden();
+  await page.locator('#sidebar [data-nav="overview"]').click();
+  await expect(page.locator('#base-banner')).toBeVisible();
+  await expect(page.locator('#staff-portal-card')).toBeVisible();
+  await expect(page.locator('#activity-feed')).toBeHidden();
+  await expect(page.locator('#sidebar [data-nav="overview"]')).toHaveClass(/is-active/);
 });

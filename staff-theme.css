@@ -324,3 +324,6 @@ textarea.ge-input { resize: vertical; min-height: 140px; }
 .ge-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 .ge-confirm { margin-top: 14px; padding: 14px 16px; border-radius: var(--r-md, 12px); background: rgba(255, 255, 255, .6); border: 2px solid #b42318; }
 .ge-confirm p { margin: 0; font-size: 15px; font-weight: 600; }
+
+/* Admin dashboard shows one section at a time (see adminJump in staff-shell.js) */
+#view-dashboard > .section-hidden { display: none !important; }
