@@ -109,7 +109,7 @@ test('New email account: typed by hand, Back keeps what was typed, empty names a
   expect(calls.some(c => c.body && c.body.action === 'create')).toBe(false);
 });
 
-test('Accounts list: plain-English status, the error reason, and no buttons for things Google cannot do yet', async ({ page }) => {
+test('Accounts list: plain-English status, the error reason, and no buttons for forwarding / hand-over / offboarding, which Google cannot do yet', async ({ page }) => {
   await stub(page);
   await signIn(page);
   const card = page.locator('#email-accounts-card');
@@ -117,8 +117,9 @@ test('Accounts list: plain-English status, the error reason, and no buttons for 
   await expect(card).toContainText('Google creates it within about 5 minutes');
   await expect(card).toContainText('Needs attention');
   await expect(card).toContainText('Entity already exists');
-  await expect(card.getByRole('button', { name: 'Reset password' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Forwarding' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Hand over' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Offboard' })).toHaveCount(0);
   await expect(card).toContainText('not connected to Google yet');
 });
 
@@ -311,7 +312,7 @@ test('Delete button: only on staff accounts Google has made; needs the exact wor
   await expect(card).toContainText('Needs attention');
   /* Stub rows: a board role waiting to be made, an ACTIVE staff account (name is markup), and a staff row in Error. Only the active staff row may offer Delete. */
   await expect(card.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
-  await expect(card).toContainText('Delete is connected, for staff accounts only');
+  await expect(card).toContainText('Delete, Disable, Re-enable and Reset password are connected, for staff accounts only');
   /* wrong word: nothing is sent */
   const answers = ['delete', 'DELETE']; const seen = [];
   page.on('dialog', async (d) => { seen.push(d.message().split('\n')[0]); await d.accept(answers.shift()); });
@@ -322,4 +323,44 @@ test('Delete button: only on staff accounts Google has made; needs the exact wor
   await expect.poll(() => calls.some(c => c.body && c.body.action === 'delete')).toBe(true);
   expect(calls.find(c => c.body && c.body.action === 'delete').body).toEqual({ action: 'delete', id: 'recACCT0000000002', confirm: 'DELETE' });
   expect(seen[1]).toContain('DELETE the Google account');
+});
+
+test('Disable / Re-enable / Reset password: shown only where they apply, ask first, and send the right request', async ({ page }) => {
+  const calls = await stub(page);
+  const mkAcct = (id, address, status, extra = {}) => ({ id, address, displayName: address, kind: 'Personal', holderType: 'Staff', holderName: address, roleKey: '', status, pending: '', forwarding: false, forwardTo: '', autoReply: '', lastError: '', ...extra });
+  const accounts = [mkAcct('recACCT000000000A', 'active.one@flyace.org', 'Active'), mkAcct('recACCT000000000B', 'off.two@flyace.org', 'Disabled'),
+    mkAcct('recACCT000000000C', 'board.three@flyace.org', 'Active', { holderType: 'Board Member' }), mkAcct('recACCT000000000D', 'role.four@flyace.org', 'Active', { kind: 'Role' }),
+    mkAcct('recACCT000000000E', 'busy.five@flyace.org', 'Active', { pending: 'Disable' })];
+  await page.route('**/.netlify/functions/email-admin', async (route) => {
+    const body = route.request().postDataJSON();
+    calls.push({ fn: 'email-admin', body });
+    if (body.action === 'overview') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ accounts, candidates: { staff: [], board: [] }, roleKeys: {}, existingMailboxes: [] }) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+  });
+  await signIn(page);
+  const card = page.locator('#email-accounts-card');
+  const row = (addr) => card.locator('tr', { hasText: addr });
+  await expect(row('active.one@').getByRole('button', { name: 'Disable' })).toHaveCount(1);
+  await expect(row('active.one@').getByRole('button', { name: 'Reset password' })).toHaveCount(1);
+  await expect(row('active.one@').getByRole('button', { name: 'Re-enable' })).toHaveCount(0);
+  await expect(row('active.one@').getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
+  await expect(row('off.two@').getByRole('button', { name: 'Re-enable' })).toHaveCount(1);
+  await expect(row('off.two@').getByRole('button', { name: 'Disable' })).toHaveCount(0);
+  await expect(row('off.two@').getByRole('button', { name: 'Reset password' })).toHaveCount(0);
+  for (const addr of ['board.three@', 'role.four@', 'busy.five@']) await expect(row(addr).getByRole('button')).toHaveCount(0);
+  await expect(row('busy.five@')).toContainText('Queued: Disable');
+  const asked = []; let ok = false;
+  page.on('dialog', async (d) => { asked.push(d.message()); ok ? await d.accept() : await d.dismiss(); });
+  await row('active.one@').getByRole('button', { name: 'Disable' }).click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(calls.some(c => c.body && c.body.action === 'disable')).toBe(false);   /* cancelled: nothing sent */
+  ok = true;
+  await row('active.one@').getByRole('button', { name: 'Disable' }).click();
+  await expect.poll(() => calls.some(c => c.body && c.body.action === 'disable')).toBe(true);
+  expect(calls.find(c => c.body && c.body.action === 'disable').body).toEqual({ action: 'disable', id: 'recACCT000000000A' });
+  await row('active.one@').getByRole('button', { name: 'Reset password' }).click();
+  await expect.poll(() => calls.some(c => c.body && c.body.action === 'reset')).toBe(true);
+  await row('off.two@').getByRole('button', { name: 'Re-enable' }).click();
+  await expect.poll(() => calls.some(c => c.body && c.body.action === 'reenable')).toBe(true);
+  expect(calls.find(c => c.body && c.body.action === 'reenable').body).toEqual({ action: 'reenable', id: 'recACCT000000000B' });
 });

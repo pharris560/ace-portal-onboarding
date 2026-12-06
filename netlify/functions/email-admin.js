@@ -2,7 +2,7 @@
    The browser never touches the Email tables directly; every change goes through here and is
    (1) validated, (2) recorded as an Email Accounts row with a Pending Action, and
    (3) logged in Email Activity. Google Workspace is changed by the n8n worker "ACE Email Accounts - Google
-   worker", which works through rows whose Pending Action is set (only "Create" is wired up so far).
+   worker", which works through rows whose Pending Action is set (Create, Delete, Disable, Re-enable and Reset password are wired up).
    Temporary passwords are never stored. */
 const { BASE_ID, requireAdmin, airtable, json } = require('./lib/session');
 
@@ -105,22 +105,37 @@ async function takenLocals() {
   return { set, rows };
 }
 
-/* ---- Delete button (staff accounts only) ----
-   Deleting a Google account is serious, so the server decides, not the page:
-   only a PERSONAL account held by a STAFF member, Active or Disabled, nothing else pending, never a protected
-   address (EXISTING = the pre-move mailboxes and class/office accounts, plus reserved names), never your own. */
-function evaluateDelete(fields, admin) {
+/* ---- Delete / Disable / Re-enable / Reset password (staff accounts only) ----
+   These change or remove a real Google account, so the server decides, not the page:
+   only a PERSONAL account held by a STAFF member, never a protected address (EXISTING = the pre-move mailboxes and
+   class/office accounts, plus reserved names), never your own. The state rules differ per action (below). */
+function checkStaffTarget(fields, admin) {
   const f = fields || {};
   const address = clean(f['Email Address']).toLowerCase(), local = address.split('@')[0];
   const mine = [address, clean(f['Personal Email']).toLowerCase()].includes(clean(admin && admin.email).toLowerCase());
   if (!new RegExp('^[a-z0-9][a-z0-9._-]*@' + DOMAIN.replace('.', '\\.') + '$').test(address)) return 'This is not an ACE address.';
-  if (name(f['Holder Type']) !== 'Staff') return 'Only staff accounts can be deleted here. Board accounts are deleted from the board portal.';
-  if (name(f['Account Kind']) !== 'Personal') return 'Role addresses cannot be deleted here. They are handed over to the next person.';
-  if (mine) return 'You cannot delete your own account.';
-  if (EXISTING.includes(local) || RESERVED.includes(local) || !isLocal(local)) return address + ' is a protected address and cannot be deleted here.';
-  if (!['Active', 'Disabled'].includes(name(f.Status))) return 'Only an account that Google has already created can be deleted.';
+  if (name(f['Holder Type']) !== 'Staff') return 'Only staff accounts can be changed here. Board accounts are managed from the board portal.';
+  if (name(f['Account Kind']) !== 'Personal') return 'Role addresses cannot be changed here. They are handed over to the next person.';
+  if (mine) return 'You cannot change your own account here.';
+  if (EXISTING.includes(local) || RESERVED.includes(local) || !isLocal(local)) return address + ' is a protected address and cannot be changed here.';
   return '';
 }
+const STATE_RULES = {
+  delete: { from: ['Active', 'Disabled'], say: 'Only an account that Google has already created can be deleted.' },
+  disable: { from: ['Active'], say: 'Only an active account can be disabled.' },
+  reenable: { from: ['Disabled'], say: 'Only a disabled account can be re-enabled.' },
+  reset: { from: ['Active'], say: 'A new password can only be set on an active account. Re-enable a disabled account first.' }
+};
+function evaluateStaffAction(kind, fields, admin) {
+  const problem = checkStaffTarget(fields, admin);
+  if (problem) return problem;
+  const rule = STATE_RULES[kind];
+  if (!rule) return 'Unknown action.';
+  if (!rule.from.includes(name((fields || {}).Status))) return rule.say;
+  if (kind === 'reset' && !phone((fields || {}).Mobile)) return 'This account has no valid mobile number on file, so the temporary password cannot be texted.';
+  return '';
+}
+const evaluateDelete = (fields, admin) => evaluateStaffAction('delete', fields, admin);
 
 const ACTIONS = {
   async overview() {
@@ -197,6 +212,16 @@ const ACTIONS = {
     return { ok: true };
   },
 
+  async accountAction(body, admin, kind, pending, logAction, summary) {
+    const acct = await loadAccount(body.id); if (acct.error) return acct;
+    const problem = evaluateStaffAction(kind, acct.fields, admin);
+    if (problem) return { error: problem };
+    const address = acct.fields['Email Address'];
+    await patch(acct.id, { 'Pending Action': pending, 'Last Error': '' });
+    await log(logAction, `${summary} ${address}`, address, admin.email, null, acct.id);
+    return { ok: true, address };
+  },
+
   async delete(body, admin) {
     if (body.confirm !== 'DELETE') return { error: 'Type DELETE to confirm.' };
     const acct = await loadAccount(body.id); if (acct.error) return acct;
@@ -252,10 +277,10 @@ exports.handler = async function (event) {
     const a = body.action;
     let res;
     if (['overview', 'preview', 'create', 'forwarding', 'offboard', 'handover', 'delete'].includes(a)) res = await ACTIONS[a](body, admin);
-    else if (a === 'reset') res = await ACTIONS.simple(body, admin, 'Reset password', 'Reset password', null, 'Reset password for');
+    else if (a === 'reset') res = await ACTIONS.accountAction(body, admin, 'reset', 'Reset password', 'Reset password', 'Reset password for');
     else if (a === 'resend') res = await ACTIONS.simple(body, admin, 'Resend welcome', 'Resend welcome', null, 'Resend welcome for');
-    else if (a === 'disable') res = await ACTIONS.simple(body, admin, 'Disable', 'Disable', null, 'Disable');
-    else if (a === 'reenable') res = await ACTIONS.simple(body, admin, 'Re-enable', 'Re-enable', null, 'Re-enable');
+    else if (a === 'disable') res = await ACTIONS.accountAction(body, admin, 'disable', 'Disable', 'Disable', 'Disable');
+    else if (a === 'reenable') res = await ACTIONS.accountAction(body, admin, 'reenable', 'Re-enable', 'Re-enable', 'Re-enable');
     else return json(400, { error: 'Unknown action' });
     return json(res.error ? 400 : 200, res);
   } catch (e) {
@@ -264,3 +289,4 @@ exports.handler = async function (event) {
 };
 
 exports.evaluateDelete = evaluateDelete;
+exports.evaluateStaffAction = evaluateStaffAction;

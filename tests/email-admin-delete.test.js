@@ -83,3 +83,65 @@ test('overview shape: a row being deleted is flagged so the page can show "Being
   assert.equal(typeof adminMod.evaluateDelete, 'function');
   assert.equal(adminMod.evaluateDelete({ 'Email Address': 'lee.wright@flyace.org', 'Holder Type': 'Staff', 'Account Kind': 'Personal', Status: 'Active' }, { email: 'x@y.com' }), '');
 });
+
+/* ---------- Disable / Re-enable / Reset password ---------- */
+const act = async (action, id, token = tok) => {
+  const r = await adminMod.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer ' + token }, body: JSON.stringify({ action, id }) });
+  return { status: r.statusCode, body: JSON.parse(r.body) };
+};
+const accountPatch = () => writes.find((w) => w.table === 'accounts');
+
+test('disable / re-enable / reset: each queues the right Pending Action and logs it', async () => {
+  const cases = [['disable', 'Active', 'Disable'], ['reenable', 'Disabled', 'Re-enable'], ['reset', 'Active', 'Reset password']];
+  for (const [action, status, pending] of cases) {
+    writes = [];
+    const id = mk('recSTAFF000000010', { Status: { name: status }, Mobile: '+14045550123' });
+    const r = await act(action, id);
+    assert.equal(r.status, 200, action);
+    assert.equal(accountPatch().fields['Pending Action'], pending);
+    assert.equal(writes.length, 2);
+    assert.equal(writes[1].body.records[0].fields.Action, pending);
+  }
+});
+
+test('disable / re-enable / reset: wrong state is refused (disabled can\'t be disabled or reset; active can\'t be re-enabled)', async () => {
+  const bad = [['disable', 'Disabled'], ['reset', 'Disabled'], ['reenable', 'Active'], ['disable', 'Error'], ['reset', 'Waiting for move'], ['reenable', 'Creating']];
+  for (const [action, status] of bad) {
+    writes = [];
+    const id = mk('recSTAFF000000011', { Status: { name: status }, Mobile: '+14045550123' });
+    assert.equal((await act(action, id)).status, 400, action + ' on ' + status);
+    assert.equal(writes.length, 0);
+  }
+});
+
+test('reset: refused when there is no valid mobile number to text the password to, so the password is never changed blind', async () => {
+  for (const Mobile of [undefined, '', '123']) {
+    writes = [];
+    const id = mk('recSTAFF000000012', { Mobile });
+    const r = await act('reset', id);
+    assert.equal(r.status, 400); assert.match(r.body.error, /mobile/i); assert.equal(writes.length, 0);
+  }
+});
+
+test('disable / re-enable / reset: never on board accounts, role addresses, protected addresses or your own account', async () => {
+  for (const action of ['disable', 'reenable', 'reset']) {
+    const status = action === 'reenable' ? 'Disabled' : 'Active';
+    const base = { Status: { name: status }, Mobile: '+14045550123' };
+    const bad = [{ 'Holder Type': { name: 'Board Member' } }, { 'Account Kind': { name: 'Role' } }, { 'Email Address': 'acestaff@flyace.org' },
+      { 'Email Address': 'pamela.harris@flyace.org' }, { 'Email Address': 'eaglesam@flyace.org' }, { 'Personal Email': 'pam@example.com' }, { 'Pending Action': { name: 'Offboard' } }];
+    for (const extra of bad) {
+      writes = [];
+      const id = mk('recSTAFF000000013', { ...base, ...extra });
+      assert.equal((await act(action, id)).status, 400, action + ' ' + JSON.stringify(extra));
+      assert.equal(writes.length, 0);
+    }
+  }
+});
+
+test('disable / re-enable / reset: need an admin sign-in and a real record id', async () => {
+  const id = mk('recSTAFF000000014', { Mobile: '+14045550123' });
+  assert.equal((await act('reset', id, 'junk')).status, 401);
+  assert.equal((await act('disable', 'recNOTEXISTS00000')).status, 400);
+  assert.equal((await act('disable', '../x')).status, 400);
+  assert.equal(writes.length, 0);
+});
