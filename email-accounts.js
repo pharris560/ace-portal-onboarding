@@ -185,14 +185,16 @@
 
   function statusInfo(a) {
     if (a.status === 'Error') return { text: 'Needs attention', col: '#ef4444', hint: a.lastError || 'Something went wrong. Check the Google Admin console.' };
-    if (a.pending === 'Create' || a.status === 'Waiting for move') return { text: 'Waiting to be created', col: '#eab308', hint: 'Google creates it within about 5 minutes. Press Refresh to check.' };
+    if (a.pending === 'Create' || a.status === 'Waiting for move') return { text: 'Waiting to be created', col: '#7c3aed', hint: 'Google creates it within about 5 minutes. Press Refresh to check.' };
     if (a.status === 'Creating') return { text: 'Creating now…', col: '#3b82f6', hint: '' };
-    if (a.pending) return { text: 'Queued: ' + a.pending, col: '#eab308', hint: 'This change is not connected to Google yet. Make it in the Google Admin console.' };
+    if (a.pending) return { text: 'Queued: ' + a.pending, col: '#7c3aed', hint: 'This change is not connected to Google yet. Make it in the Google Admin console.' };
     if (a.status === 'Active') return { text: 'Active', col: '#22c55e', hint: '' };
     if (a.status === 'Disabled') return { text: 'Disabled', col: '#f97316', hint: '' };
     return { text: a.status || '—', col: '#9ca3af', hint: '' };
   }
-  const badge = (a) => { const s = statusInfo(a); return h('span', { class: 'text-sm px-2 py-0.5 rounded-full', style: `border:1px solid ${s.col};color:${s.col}` }, s.text); };
+  /* darker text shades so status pills stay readable on the pale card */
+  const FG = { '#7c3aed': '#5b21b6', '#22c55e': '#15803d', '#3b82f6': '#1d4ed8', '#ef4444': '#b91c1c', '#f97316': '#c2410c' };
+  const badge = (a) => { const s = statusInfo(a); return h('span', { class: 'text-sm px-2 py-0.5 rounded-full', style: `border:1px solid ${s.col};background:${s.col}1f;color:${FG[s.col] || s.col};font-weight:600` }, s.text); };
 
   function renderAccounts() {
     if (!state.accounts.length) return h('p', { class: 'text-sm text-gray-500 text-center py-8' }, 'No accounts requested yet. Click "New email account" above to start.');
