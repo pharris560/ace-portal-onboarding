@@ -1,16 +1,22 @@
 /* flyace.org email administration — Administrator-only (signed token from admin-login).
    The browser never touches the Email tables directly; every change goes through here and is
    (1) validated, (2) recorded as an Email Accounts row with a Pending Action, and
-   (3) logged in Email Activity. Microsoft is changed later by the n8n email workflow, which
-   works through rows whose Pending Action is set. Temporary passwords are never stored. */
+   (3) logged in Email Activity. Google Workspace is changed by the n8n worker "ACE Email Accounts - Google
+   worker", which works through rows whose Pending Action is set (only "Create" is wired up so far).
+   Temporary passwords are never stored. */
 const { BASE_ID, requireAdmin, airtable, json } = require('./lib/session');
 
 const T = { accounts: 'tbljFURQrugQGgZOE', activity: 'tblcHVVOwvXRAH64L', board: 'tblJMfsctvEKNdEp8', staff: 'tblylF50qyHNtKHLH' };
 const DOMAIN = 'flyace.org';
 const ROLE_KEYS = { boardchair: 'Board Chair', boardvicechair: 'Board Vice Chair', boardsecretary: 'Board Secretary', boardfinancialchair: 'Board Financial Chair' };
 for (let i = 1; i <= 10; i++) ROLE_KEYS[`boardofficer${i}`] = `Board Officer ${i}`;
-/* Mailboxes that already exist in the Microsoft tenant but are not in the Email Accounts table. */
-const EXISTING = ['acefoundation', 'acestaff', 'admin', 'geoffrey.mckenzie', 'pamela.harris', 'patrick.alexander', 'stephanie.smith'];
+/* Google Workspace users that already exist but are not in the Email Accounts table (snapshot 2026-12-06,
+   read from the Admin SDK). Anyone created directly in the Google Admin console is NOT listed here, so the
+   n8n worker also reports "already exists" if an address is taken. Refresh this list when that happens. */
+const EXISTING = ['acefoundation', 'acestaff', 'acesupport', 'admin', 'boardtest', 'eaglesam', 'eaglespm', 'falconsam', 'geoffrey.mckenzie',
+  'hawksam', 'hawkspm', 'karlston.martin', 'malcolm.robinson', 'pamela.harris', 'patrick.alexander', 'sparrowsam', 'staff', 'stephanie.smith'];
+/* People whose existing address is not simply first.last (so they are not offered as "needs an address"). */
+const HOLDER_HAS_ADDRESS = { pamharris: 'pamela.harris' };
 const RESERVED = ['postmaster', 'abuse', 'root', 'webmaster', 'hostmaster', 'noreply', 'no-reply', 'info', 'support', 'billing', 'security'];
 const MAX_BATCH = 100;
 
@@ -104,11 +110,15 @@ const ACTIONS = {
     const accounts = rows.map(shapeAccount).sort((a, b) => a.address.localeCompare(b.address));
     const has = new Set(rows.map(r => r.fields['Holder Record ID']).filter(Boolean));
     const person = (r, type, nm, em, ph) => ({ holderId: r.id, holderType: type, first: clean(nm).split(/\s+/)[0] || '', last: clean(nm).split(/\s+/).slice(1).join(' '), personalEmail: em || '', mobile: ph || '' });
-    const staff = (await listAll(T.staff)).filter(r => name(r.fields.Status) === 'Active' && !has.has(r.id))
+    const { set: taken } = await takenLocals();
+    /* Offer only people who do NOT already have a mailbox: skip anyone whose first.last address exists, or who is on the alias list. */
+    const needsAddress = (nm) => { const k = slug(nm); const first = slug(clean(nm).split(/\s+/)[0]), last = slug(clean(nm).split(/\s+/).slice(1).join(' '));
+      return !HOLDER_HAS_ADDRESS[k] && !taken.has(first + '.' + last); };
+    const staff = (await listAll(T.staff)).filter(r => name(r.fields.Status) === 'Active' && !has.has(r.id) && needsAddress(r.fields['Full Name']))
       .map(r => person(r, 'Staff', r.fields['Full Name'], r.fields.Email, r.fields.Phone));
     const board = (await listAll(T.board)).filter(r => name(r.fields.Status) === 'Active' && !has.has(r.id))
       .map(r => ({ ...person(r, 'Board Member', r.fields['Full Name'], r.fields['Personal Email'], r.fields.Mobile), boardRole: name(r.fields['Board Role']) }));
-    return { accounts, candidates: { staff, board }, licensesUsed: accounts.filter(a => a.status !== 'Disabled').length + EXISTING.length, licenseLimit: 300, roleKeys: ROLE_KEYS, existingMailboxes: EXISTING.map(x => x + '@flyace.org') };
+    return { accounts, candidates: { staff, board }, roleKeys: ROLE_KEYS, existingMailboxes: EXISTING.map(x => x + '@flyace.org') };
   },
 
   async preview(body) {

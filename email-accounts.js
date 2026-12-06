@@ -5,12 +5,19 @@
   const API = '/.netlify/functions/email-admin';
   const ROLE_BY_BOARD = { 'Chair': 'boardchair', 'Vice Chair': 'boardvicechair', 'Secretary': 'boardsecretary', 'Financial Chair': 'boardfinancialchair' };
   for (let i = 1; i <= 10; i++) ROLE_BY_BOARD[`Officer ${i}`] = `boardofficer${i}`;
-  let state = { accounts: [], candidates: { staff: [], board: [] }, roleKeys: {}, licensesUsed: 0, licenseLimit: 300, existingMailboxes: [] };
+  let state = { accounts: [], candidates: { staff: [], board: [] }, roleKeys: {}, existingMailboxes: [] };
   let searchText = ''; /* the "find a user" box; kept across re-renders */
   let draft = [];      /* people waiting to be previewed/created */
   let previewRows = null;
   let tab = 'accounts';
   let openPanel = null; /* {id, kind} */
+  let formOpen = false;        /* the "New email account" panel */
+  let previewFrom = 'form';    /* which panel shows the review table: 'form' (one person) or 'bulk' */
+  let banner = null;           /* success message after a request */
+  let form = { first: '', last: '', email: '', mobile: '', type: 'Staff', role: '', holderId: '' };
+  /* Actions the n8n Google worker can carry out. Only creating accounts is connected so far; add a name here
+     ('forwarding','handover','offboard','reset','resend','disable','reenable') when the worker supports it. */
+  const LIVE = new Set();
 
   const $ = (id) => document.getElementById(id);
   function h(tag, attrs, ...kids) {
@@ -43,22 +50,90 @@
     state = res; render();
   }
 
+
   /* ---------- rendering ---------- */
+  function field(label, el, hint) {
+    return h('label', { class: 'block' }, h('span', { class: 'block text-sm text-gray-400 mb-1' }, label), el,
+      hint ? h('span', { class: 'block text-xs text-gray-500 mt-1' }, hint) : null);
+  }
+  const showForm = () => { setTimeout(() => { const x = $('ea-form'); if (x && x.scrollIntoView) x.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 0); };
+  function openForm(prefill) {
+    formOpen = true; previewRows = null; previewFrom = 'form';
+    form = Object.assign({ first: '', last: '', email: '', mobile: '', type: 'Staff', role: '', holderId: '' }, prefill || {});
+    tab = 'accounts'; render(); showForm();
+  }
+
   function render() {
     const root = $('email-accounts-card'); if (!root) return;
-    const tabs = [['accounts', 'Accounts'], ['add', 'Add people'], ['upload', 'Upload spreadsheet']].map(([k, l]) =>
-      h('button', { type: 'button', onclick: () => { tab = k; previewRows = null; render(); }, class: 'px-3 py-1.5 rounded-lg text-base ' + (tab === k ? 'neu-btn neon-text' : 'text-gray-400') }, l));
+    const tabs = [['accounts', 'Accounts'], ['bulk', 'Add several people']].map(([k, l]) =>
+      h('button', { type: 'button', onclick: () => { tab = k; if (previewFrom === 'bulk') previewRows = null; render(); }, class: 'px-3 py-1.5 rounded-lg text-base ' + (tab === k ? 'neu-btn neon-text' : 'text-gray-400') }, l));
     root.replaceChildren(
       h('div', { class: 'flex items-center justify-between mb-2 flex-wrap gap-2' },
         h('h3', { class: 'font-display text-base font-bold neon-text' }, 'Create Email Accounts'),
         h('div', { class: 'flex items-center gap-3' },
-          h('span', { class: 'text-sm text-gray-400' }, `${state.licensesUsed} of ${state.licenseLimit} free licenses in use`),
           h('a', { class: 'text-sm underline neon-text-subtle', href: 'email-setup.html', target: '_blank', rel: 'noopener' }, 'Setup guide for new users'),
           btn('↻ Refresh', load))),
-      h('p', { class: 'text-base text-gray-500 mb-4' }, 'Requests are saved here and carried out in Microsoft by the email workflow. "Waiting" means it has not been processed yet. Temporary passwords are texted to the person; they are never shown or stored here.'),
+      h('p', { class: 'text-base text-gray-500 mb-4' }, 'Create @flyace.org addresses in Google Workspace. Each new person gets a welcome email at their personal address and a temporary password by text. Passwords are never shown or stored here.'),
+      banner ? h('div', { id: 'ea-banner', class: 'rounded-xl p-3 mb-4 text-base flex items-start justify-between gap-3', style: 'border:1px solid #22c55e;color:#86efac' },
+        h('span', {}, banner), btn('Dismiss', () => { banner = null; render(); }, 'text-gray-400')) : null,
+      renderNewAccount(),
       renderFind(),
       h('div', { class: 'flex gap-2 mb-4' }, tabs),
-      tab === 'accounts' ? renderAccounts() : tab === 'add' ? renderAdd() : renderUpload());
+      tab === 'accounts' ? renderAccounts() : renderBulk());
+  }
+
+  /* ---------- one new account: Step 1 (who) -> Step 2 (check and create) ---------- */
+  function renderNewAccount() {
+    if (!formOpen) return h('div', { class: 'mb-5' },
+      h('button', { type: 'button', id: 'ea-new', class: 'neu-btn neon-text px-5 py-3 rounded-xl text-base font-bold', onclick: () => openForm() }, '＋ New email account'));
+    const inReview = !!(previewRows && previewFrom === 'form');
+    const box = h('div', { class: 'neu-raised rounded-xl p-4 mb-5 space-y-3', id: 'ea-form' },
+      h('div', { class: 'flex items-center justify-between' },
+        h('h4', { class: 'text-base font-bold text-white' }, 'New email account'),
+        h('span', { class: 'text-sm text-gray-500' }, inReview ? 'Step 2 of 2: check and create' : 'Step 1 of 2: who is it for?')));
+    if (inReview) { box.append(renderPreview('form')); return box; }
+
+    const people = [...state.candidates.staff, ...state.candidates.board];
+    const f = input('First name', form.first), l = input('Last name', form.last), e = input('name@gmail.com', form.email), m = input('404-555-0123', form.mobile);
+    f.id = 'ea-first'; l.id = 'ea-last'; e.id = 'ea-email'; m.id = 'ea-mobile'; e.type = 'email'; m.type = 'tel';
+    [f, l, e, m].forEach(x => { x.autocomplete = 'off'; x.classList.add('w-full'); });
+    const type = h('select', { id: 'ea-type', class: 'neu-input px-3 py-2 rounded-lg text-base w-full' },
+      h('option', { value: 'Staff', selected: form.type === 'Staff' }, 'Staff'), h('option', { value: 'Board Member', selected: form.type === 'Board Member' }, 'Board member'));
+    const role = h('select', { id: 'ea-role', class: 'neu-input px-3 py-2 rounded-lg text-base w-full' },
+      h('option', { value: '' }, 'Personal address (first.last@flyace.org)'),
+      Object.entries(state.roleKeys).map(([k, v]) => h('option', { value: k, selected: form.role === k }, k + '@  (' + v + ')')));
+    const roleBox = field('Address type', role, 'Board members can have their own address or a seat address that is handed to the next person.');
+    const syncRole = () => { roleBox.style.display = type.value === 'Board Member' ? '' : 'none'; };
+    syncRole();
+    const pick = h('select', { id: 'ea-pick', class: 'neu-input px-3 py-2 rounded-lg text-base w-full' },
+      h('option', { value: '' }, people.length ? 'Pick someone from your Staff or Board Members lists (optional)…' : 'Everyone in Staff and Board Members already has an address'),
+      people.map((p, i) => h('option', { value: i }, `${p.first} ${p.last}  ·  ${p.holderType}${p.boardRole ? ' · ' + String(p.boardRole).trim() : ''}`)));
+    pick.addEventListener('change', () => {
+      const p = people[pick.value]; if (!p) return;
+      f.value = p.first; l.value = p.last; e.value = p.personalEmail || ''; m.value = p.mobile || '';
+      type.value = p.holderType === 'Board Member' ? 'Board Member' : 'Staff';
+      role.value = ROLE_BY_BOARD[String(p.boardRole || '').trim()] || '';
+      form.holderId = p.holderId || ''; syncRole(); save();
+    });
+    const save = () => { form = { ...form, first: f.value, last: l.value, email: e.value, mobile: m.value, type: type.value, role: type.value === 'Board Member' ? role.value : '' }; };
+    [f, l, e, m, role].forEach(x => x.addEventListener('input', save));
+    type.addEventListener('change', () => { syncRole(); save(); });
+    box.append(
+      field('Start from someone already in Airtable', pick),
+      h('div', { class: 'grid grid-cols-1 md:grid-cols-2 gap-3' },
+        field('First name', f), field('Last name', l),
+        field('Personal email', e, 'The welcome email goes here. It must not be an @flyace.org address.'),
+        field('Mobile number', m, 'The temporary password is texted here.'),
+        field('This person is', type), roleBox),
+      h('div', { class: 'flex gap-2 pt-1' },
+        h('button', { type: 'button', id: 'ea-review', class: 'neu-btn neon-text px-5 py-2.5 rounded-xl text-base font-bold', onclick: () => {
+          save();
+          if (!form.first.trim() || !form.last.trim()) { toast('Enter a first and last name', 'error'); return; }
+          draft = [{ first: form.first, last: form.last, personalEmail: form.email, mobile: form.mobile, holderType: form.type, holderId: form.holderId || '', roleKey: form.role }];
+          runPreview('form');
+        } }, 'Review →'),
+        btn('Cancel', () => { formOpen = false; previewRows = null; render(); }, 'text-gray-400')));
+    return box;
   }
 
   /* ---------- find a user: does this person already have an @flyace.org address? ---------- */
@@ -94,45 +169,58 @@
     if (r.accounts.length) out.push(card([title(`Already has an @flyace.org address (${r.accounts.length})`), ...r.accounts.map(a =>
       h('div', { class: 'flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-2' },
         h('div', {}, h('div', { class: 'text-white text-base' }, a.address), h('div', { class: 'text-sm text-gray-500' }, [a.displayName || a.holderName, a.kind === 'Role' ? 'Role address' : a.holderType, a.personalEmail].filter(Boolean).join(' · '))),
-        h('div', { class: 'flex items-center gap-2' }, badge(a), btn('Manage', () => { tab = 'accounts'; previewRows = null; render(); }))))]));
-    if (r.legacy.length) out.push(card([title(`Existing mailbox from before the move (${r.legacy.length})`), ...r.legacy.map(m =>
-      h('div', { class: 'text-base text-white' }, m, h('span', { class: 'text-sm text-gray-500' }, '  · active now; becomes manageable here after the move')))]));
+        h('div', { class: 'flex items-center gap-2' }, badge(a), btn('View', () => { tab = 'accounts'; previewRows = null; render(); }))))]));
+    if (r.legacy.length) out.push(card([title(`Already has a Google mailbox (${r.legacy.length})`), ...r.legacy.map(m =>
+      h('div', { class: 'text-base text-white' }, m, h('span', { class: 'text-sm text-gray-500' }, '  · already has a Google mailbox (not managed from this card yet)')))]));
     if (r.without.length) out.push(card([title(`In Staff / Board Members, no @flyace.org address yet (${r.without.length})`), ...r.without.map(p =>
       h('div', { class: 'flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-2' },
         h('div', {}, h('div', { class: 'text-white text-base' }, `${p.first} ${p.last}`.trim()), h('div', { class: 'text-sm text-gray-500' }, [p.holderType, p.boardRole, p.personalEmail].filter(Boolean).join(' · '))),
-        btn('Create address', () => { draft = [{ ...p, roleKey: '' }]; tab = 'add'; runPreview(); }, 'neon-text')))]));
+        btn('Create address', () => { draft = [{ ...p, roleKey: '' }]; formOpen = true; tab = 'accounts'; runPreview('form').then(showForm); }, 'neon-text')))]));
     if (nothing) out.push(card([h('p', { class: 'text-base text-gray-300' }, 'No match. This person has no @flyace.org address and is not an active person in Staff or Board Members.'),
-      h('p', { class: 'text-sm text-gray-500' }, 'If they should have an address, add them by hand or upload a spreadsheet.'),
-      btn('Add by hand →', () => { tab = 'add'; previewRows = null; render(); })]));
+      h('p', { class: 'text-sm text-gray-500' }, 'If they should have an address, click "Add them" to fill in their details.'),
+      btn('Add them →', () => openForm())]));
     return out;
   }
 
-  const badge = (a) => {
-    const txt = a.pending ? (a.status === 'Waiting for move' ? 'Waiting: ' : 'Queued: ') + a.pending : a.status || '—';
-    const col = a.status === 'Error' ? '#ef4444' : a.pending ? '#eab308' : a.status === 'Active' ? '#22c55e' : '#9ca3af';
-    return h('span', { class: 'text-sm px-2 py-0.5 rounded-full', style: `border:1px solid ${col};color:${col}` }, txt);
-  };
+
+  function statusInfo(a) {
+    if (a.status === 'Error') return { text: 'Needs attention', col: '#ef4444', hint: a.lastError || 'Something went wrong. Check the Google Admin console.' };
+    if (a.pending === 'Create' || a.status === 'Waiting for move') return { text: 'Waiting to be created', col: '#eab308', hint: 'Google creates it within about 5 minutes. Press Refresh to check.' };
+    if (a.status === 'Creating') return { text: 'Creating now…', col: '#3b82f6', hint: '' };
+    if (a.pending) return { text: 'Queued: ' + a.pending, col: '#eab308', hint: 'This change is not connected to Google yet. Make it in the Google Admin console.' };
+    if (a.status === 'Active') return { text: 'Active', col: '#22c55e', hint: '' };
+    if (a.status === 'Disabled') return { text: 'Disabled', col: '#f97316', hint: '' };
+    return { text: a.status || '—', col: '#9ca3af', hint: '' };
+  }
+  const badge = (a) => { const s = statusInfo(a); return h('span', { class: 'text-sm px-2 py-0.5 rounded-full', style: `border:1px solid ${s.col};color:${s.col}` }, s.text); };
 
   function renderAccounts() {
-    if (!state.accounts.length) return h('p', { class: 'text-sm text-gray-500 text-center py-8' }, 'No accounts requested yet. Use "Add people" or "Upload spreadsheet".');
-    const rows = state.accounts.map(a => [
-      h('tr', { class: 'border-b border-gray-800' },
-        h('td', { class: 'py-2 px-2' }, h('div', { class: 'text-white text-base' }, a.address), h('div', { class: 'text-sm text-gray-500' }, a.displayName)),
-        h('td', { class: 'py-2 px-2 text-base text-gray-400' }, a.kind === 'Role' ? 'Role' : a.holderType || 'Personal'),
-        h('td', { class: 'py-2 px-2' }, badge(a), a.lastError ? h('div', { class: 'text-sm text-red-400 mt-1' }, a.lastError) : null),
-        h('td', { class: 'py-2 px-2 text-sm text-gray-400' }, a.forwarding ? 'Forwards to ' + a.forwardTo : '—'),
-        h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex flex-wrap gap-1.5' },
-          btn('Forwarding', () => toggle(a.id, 'fwd')),
-          a.kind === 'Role' ? btn('Hand over', () => toggle(a.id, 'hand')) : btn('Offboard', () => toggle(a.id, 'off')),
-          btn('Reset password', () => simple(a, 'reset', 'Send a new temporary password by text to ' + a.address + '?')),
-          btn('Resend welcome', () => simple(a, 'resend')),
-          a.status === 'Disabled' ? btn('Re-enable', () => simple(a, 'reenable')) : btn('Disable', () => simple(a, 'disable', 'Block sign-in for ' + a.address + '? Mail is kept.'))))),
-      openPanel && openPanel.id === a.id ? h('tr', {}, h('td', { colspan: 5, class: 'p-3' }, panel(a))) : null]);
-    return h('div', { class: 'overflow-x-auto' }, h('table', { class: 'w-full text-sm' },
-      h('thead', {}, h('tr', { class: 'text-sm text-gray-500 uppercase tracking-widest border-b border-gray-800' },
-        ['Address', 'Type', 'Status', 'Forwarding', 'Actions'].map(t => h('th', { class: 'text-left py-2 px-2 font-medium' }, t)))),
-      h('tbody', {}, rows)));
+    if (!state.accounts.length) return h('p', { class: 'text-sm text-gray-500 text-center py-8' }, 'No accounts requested yet. Click "New email account" above to start.');
+    const live = LIVE.size > 0;
+    const act = (name, b) => (LIVE.has(name) ? b : null);
+    const rows = state.accounts.map(a => {
+      const s = statusInfo(a);
+      return [
+        h('tr', { class: 'border-b border-gray-800' },
+          h('td', { class: 'py-2 px-2' }, h('div', { class: 'text-white text-base' }, a.address), h('div', { class: 'text-sm text-gray-500' }, a.displayName)),
+          h('td', { class: 'py-2 px-2 text-base text-gray-400' }, a.kind === 'Role' ? 'Role' : a.holderType || 'Personal'),
+          h('td', { class: 'py-2 px-2' }, badge(a), s.hint ? h('div', { class: 'text-sm mt-1 ' + (a.status === 'Error' ? 'text-red-400' : 'text-gray-500') }, s.hint) : null),
+          live ? h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex flex-wrap gap-1.5' },
+            act('forwarding', btn('Forwarding', () => toggle(a.id, 'fwd'))),
+            a.kind === 'Role' ? act('handover', btn('Hand over', () => toggle(a.id, 'hand'))) : act('offboard', btn('Offboard', () => toggle(a.id, 'off'))),
+            act('reset', btn('Reset password', () => simple(a, 'reset', 'Send a new temporary password by text to ' + a.address + '?'))),
+            act('resend', btn('Resend welcome', () => simple(a, 'resend'))),
+            a.status === 'Disabled' ? act('reenable', btn('Re-enable', () => simple(a, 'reenable'))) : act('disable', btn('Disable', () => simple(a, 'disable', 'Block sign-in for ' + a.address + '? Mail is kept.'))))) : null),
+        live && openPanel && openPanel.id === a.id ? h('tr', {}, h('td', { colspan: 4, class: 'p-3' }, panel(a))) : null];
+    });
+    return h('div', {},
+      h('div', { class: 'overflow-x-auto' }, h('table', { class: 'w-full text-sm' },
+        h('thead', {}, h('tr', { class: 'text-sm text-gray-500 uppercase tracking-widest border-b border-gray-800' },
+          ['Address', 'Type', 'Status'].concat(live ? ['Actions'] : []).map(t => h('th', { class: 'text-left py-2 px-2 font-medium' }, t)))),
+        h('tbody', {}, rows))),
+      live ? null : h('p', { class: 'text-sm text-gray-500 mt-3' }, 'Reset password, forwarding, hand-over, offboarding and disable are not connected to Google yet. For now, make those changes in the Google Admin console (admin.google.com → Directory → Users).'));
   }
+
   function toggle(id, kind) { openPanel = openPanel && openPanel.id === id && openPanel.kind === kind ? null : { id, kind }; render(); }
 
   async function simple(a, action, confirmMsg) {
@@ -170,30 +258,32 @@
     return wrap;
   }
 
-  /* ---------- adding people ---------- */
-  function renderAdd() {
-    const box = h('div', { class: 'space-y-5' });
+
+  /* ---------- adding several people at once ---------- */
+  function renderBulk() {
     const mk = (p, group) => {
       const roleSel = group === 'board' ? h('select', { class: 'neu-input px-2 py-1 rounded-lg text-sm' },
         h('option', { value: '' }, 'Personal address'), Object.entries(state.roleKeys).map(([k, v]) => h('option', { value: k, selected: ROLE_BY_BOARD[String(p.boardRole || '').trim()] === k }, k + '@ (' + v + ')'))) : null;
       const cb = h('input', { type: 'checkbox' });
-      return { cb, p, roleSel, el: h('label', { class: 'flex items-center gap-3 text-base text-gray-300 py-1' }, cb, `${p.first} ${p.last}`, h('span', { class: 'text-gray-500' }, p.boardRole || ''), roleSel) };
+      return { cb, p, roleSel, el: h('label', { class: 'flex items-center gap-3 text-base text-gray-300 py-1' }, cb, `${p.first} ${p.last}`, h('span', { class: 'text-gray-500' }, String(p.boardRole || '').trim()), roleSel) };
     };
     const staff = state.candidates.staff.map(p => mk(p, 'staff')), board = state.candidates.board.map(p => mk(p, 'board'));
     const section = (title, list, empty) => h('div', {}, h('p', { class: 'text-sm text-gray-500 uppercase tracking-widest mb-2' }, title),
       list.length ? list.map(x => x.el) : h('p', { class: 'text-base text-gray-500' }, empty));
-    box.append(section('Active Staff without an ACE address', staff, 'Everyone active in Staff already has an address (or the Staff table is empty — use Upload spreadsheet).'),
-      section('Active Board Members without an ACE address', board, 'No board members waiting. Add them to the Board Members table in Airtable first.'));
-    const f = input('First name'), l = input('Last name'), e = input('Personal email'), m = input('Mobile');
-    const type = h('select', { class: 'neu-input px-3 py-2 rounded-lg text-base' }, h('option', { value: 'Staff' }, 'Staff'), h('option', { value: 'Board Member' }, 'Board Member'));
-    box.append(h('div', {}, h('p', { class: 'text-sm text-gray-500 uppercase tracking-widest mb-2' }, 'Or add one person by hand'), h('div', { class: 'grid grid-cols-2 md:grid-cols-5 gap-2' }, f, l, e, m, type)));
-    box.append(btn('Review addresses →', () => {
-      draft = [];
-      [...staff, ...board].filter(x => x.cb.checked).forEach(x => draft.push({ ...x.p, roleKey: x.roleSel ? x.roleSel.value : '' }));
-      if (f.value || l.value || e.value || m.value) draft.push({ first: f.value, last: l.value, personalEmail: e.value, mobile: m.value, holderType: type.value });
-      draft.length ? runPreview() : toast('Tick at least one person or fill in the form', 'error');
-    }, 'neon-text'));
-    if (previewRows) box.append(renderPreview());
+    const total = staff.length + board.length;
+    const lists = h('details', { class: 'neu-raised rounded-xl p-4', open: total > 0 && total <= 8 },
+      h('summary', { class: 'cursor-pointer text-base text-white' }, `From your Staff and Board Members lists (${total} without an address)`),
+      h('div', { class: 'space-y-4 mt-3' },
+        section('Active Staff without an ACE address', staff, 'Everyone active in Staff already has an address.'),
+        section('Active Board Members without an ACE address', board, 'No board members waiting. Add them to the Board Members table in Airtable first.'),
+        btn('Review addresses →', () => {
+          draft = [...staff, ...board].filter(x => x.cb.checked).map(x => ({ ...x.p, roleKey: x.roleSel ? x.roleSel.value : '' }));
+          draft.length ? runPreview('bulk') : toast('Tick at least one person', 'error');
+        }, 'neon-text')));
+    const sheet = h('details', { class: 'neu-raised rounded-xl p-4' },
+      h('summary', { class: 'cursor-pointer text-base text-white' }, 'From a spreadsheet (CSV)'), h('div', { class: 'mt-3' }, renderUpload()));
+    const box = h('div', { class: 'space-y-4' }, h('p', { class: 'text-base text-gray-400' }, 'For two or more people. To add just one person, use the "New email account" button at the top.'), lists, sheet);
+    if (previewRows && previewFrom === 'bulk') box.append(h('div', { class: 'neu-raised rounded-xl p-4 space-y-3' }, h('h4', { class: 'text-base font-bold text-white' }, 'Check and create'), renderPreview('bulk')));
     return box;
   }
 
@@ -226,9 +316,8 @@
         const all = parseCsv(ta.value);
         draft = all.filter(r => !/@example\.com$/i.test(r.personalEmail.trim()));
         if (all.length > draft.length) toast((all.length - draft.length) + ' example row(s) skipped', 'success');
-        draft.length ? runPreview() : toast('No rows found', 'error');
+        draft.length ? runPreview('bulk') : toast('No rows found', 'error');
       }, 'neon-text'));
-    if (previewRows) box.append(renderPreview());
     return box;
   }
   function parseCsv(text) {
@@ -248,33 +337,39 @@
       holderType: /^b/i.test((r[4] || '').trim()) ? 'Board Member' : 'Staff', roleKey: (r[5] || '').trim().toLowerCase() }));
   }
 
-  async function runPreview() {
+
+  async function runPreview(from) {
+    if (from) previewFrom = from;
     const r = await call({ action: 'preview', people: draft });
     if (r.error) { toast(r.error, 'error'); return; }
     previewRows = r.rows; render();
   }
-  function renderPreview() {
+  function renderPreview(from) {
     const addrInputs = [];
     const body = previewRows.map((r, i) => {
       const a = input('address', r.address.replace(/@flyace\.org$/, ''), 'w-40'); a.disabled = r.kind === 'Role'; addrInputs.push(a);
       return h('tr', { class: 'border-b border-gray-800 align-top' },
-        h('td', { class: 'py-2 px-2 text-base text-white' }, `${r.first} ${r.last}`, h('div', { class: 'text-sm text-gray-500' }, r.kind === 'Role' ? 'Role address' : r.holderType)),
+        h('td', { class: 'py-2 px-2 text-base text-white' }, `${r.first} ${r.last}`, h('div', { class: 'text-sm text-gray-500' }, r.kind === 'Role' ? 'Role address' : r.holderType),
+          h('div', { class: 'text-xs text-gray-500 mt-1' }, 'Welcome email: ' + (r.personalEmail || '—') + ' · Password text: ' + (r.mobile || '—'))),
         h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex items-center gap-1 text-base text-gray-300' }, a, '@flyace.org')),
         h('td', { class: 'py-2 px-2 text-sm' }, r.problems.map(p => h('div', { class: 'text-red-400' }, '✗ ' + p)), r.notes.map(p => h('div', { class: 'text-yellow-400' }, p)), !r.problems.length && !r.notes.length ? h('span', { class: 'text-green-500' }, '✓ Ready') : null));
     });
     const okCount = previewRows.filter(r => !r.problems.length).length;
-    return h('div', { class: 'neu-raised rounded-xl p-4 mt-2' },
-      h('p', { class: 'text-base text-gray-400 mb-2' }, `${okCount} of ${previewRows.length} ready. Rows with a ✗ will be skipped. You can edit an address before creating.`),
+    const back = () => { previewRows = null; render(); if (from === 'form') showForm(); };
+    return h('div', { class: 'space-y-3' },
+      h('p', { class: 'text-base text-gray-400' }, `${okCount} of ${previewRows.length} ready. Rows with a ✗ will be skipped. You can change an address before creating it.`),
       h('div', { class: 'overflow-x-auto' }, h('table', { class: 'w-full' }, h('tbody', {}, body))),
-      h('div', { class: 'flex gap-2 mt-3' },
-        btn(`Create ${okCount} account${okCount === 1 ? '' : 's'}`, async () => {
+      h('div', { class: 'flex gap-2' },
+        h('button', { type: 'button', id: 'ea-create', class: 'neu-btn px-5 py-2.5 rounded-xl text-base font-bold ' + (okCount ? 'neon-text' : 'text-gray-500'), onclick: async () => {
+          if (!okCount) { toast('Nothing is ready to create. Fix the ✗ items first.', 'error'); return; }
           const people = draft.map((p, i) => ({ ...p, address: previewRows[i].kind === 'Role' ? '' : addrInputs[i].value }));
           const r = await call({ action: 'create', people });
           if (r.error) { toast(r.error, 'error'); return; }
+          banner = `${r.created} account${r.created === 1 ? '' : 's'} requested${r.skipped ? ` (${r.skipped} skipped)` : ''}. Google creates ${r.created === 1 ? 'it' : 'them'} within about 5 minutes. Each person gets a welcome email at their personal address and a temporary password by text. Press Refresh to watch the status change from "Waiting" to "Active".`;
           toast(`${r.created} requested${r.skipped ? ', ' + r.skipped + ' skipped' : ''}`, r.skipped ? 'error' : 'success');
-          previewRows = null; draft = []; tab = 'accounts'; load();
-        }, okCount ? 'neon-text' : 'text-gray-500'),
-        btn('Cancel', () => { previewRows = null; render(); })));
+          previewRows = null; draft = []; formOpen = false; form = { first: '', last: '', email: '', mobile: '', type: 'Staff', role: '', holderId: '' }; tab = 'accounts'; load();
+        } }, okCount ? `Create ${okCount} account${okCount === 1 ? '' : 's'}` : 'Nothing to create'),
+        btn(from === 'form' ? '← Back' : 'Cancel', back, 'text-gray-400')));
   }
 
   window.loadEmailAccounts = load;
