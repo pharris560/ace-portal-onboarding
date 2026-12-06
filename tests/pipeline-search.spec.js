@@ -28,6 +28,7 @@ async function setup(page) {
   await page.fill('#login-password', 'secret-pw-1');
   await page.click('#login-submit-btn');
   await expect(page.locator('#view-dashboard')).toBeVisible();
+  await page.locator('#sidebar [data-nav="Admissions Pipeline"]').click();
   await expect(page.locator('#student-count')).toContainText('match the filters');
   return tableCalls;
 }
@@ -114,16 +115,17 @@ test('Admissions Pipeline and Coverage Schedule cards collapse, and the choice i
   await pipeBtn.click();
   await expect(page.locator('#student-search')).toBeHidden();
   await expect(pipeBtn).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('#sidebar [data-nav="Coverage Schedule"]').click();
   await covBtn.click();
   await expect(page.locator('#admin-coverage-schedule')).toBeHidden();
   await page.reload();
   await expect(page.locator('#view-home')).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('ace-collapsed')));
   expect(saved).toEqual({ 'Admissions Pipeline': true, 'Coverage Schedule': true });
-  await page.evaluate(() => { adminAuthenticated = true; showView('dashboard'); });
-  await expect(page.locator('#student-search')).toBeHidden();
-  await page.locator('.collapse-btn', { hasText: 'Admissions Pipeline' }).click();
+  /* with one card per page, choosing a card in the sidebar always opens it expanded (never a blank page) */
+  await page.evaluate(() => { adminAuthenticated = true; showView('dashboard'); adminJump('Admissions Pipeline'); });
   await expect(page.locator('#student-search')).toBeVisible();
+  await expect(page.locator('.collapse-btn', { hasText: 'Admissions Pipeline' })).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('heading shows the student total on the same line, in the same font size as the heading', async ({ page }) => {

@@ -42,13 +42,31 @@
     if (card && card.classList.contains('is-collapsed')) setCollapsed(card, key, false);
   }
 
+  /* One card at a time: the sidebar shows ONLY the section you pick (no long cluttered page). */
+  var currentSection = 'overview';
+  var OVERVIEW_IDS = ['staff-portal-card', 'base-banner', 'airtable-banner'];
+  function sectionNodes(key) {
+    if (key === 'overview') return OVERVIEW_IDS.map(function (id) { return document.getElementById(id); });
+    return [sectionEl(key)];
+  }
+  function applySection(key) {
+    var dash = document.getElementById('view-dashboard');
+    if (!dash) return;
+    var nodes = sectionNodes(key);
+    var ok = nodes.length && nodes.every(Boolean);   /* if a section can't be found, show everything rather than a blank page */
+    Array.prototype.forEach.call(dash.children, function (ch) {
+      ch.classList.toggle('section-hidden', ok && nodes.indexOf(ch) === -1);
+    });
+  }
+
   window.adminJump = function (key) {
     if (currentView !== 'dashboard') window.showView('dashboard');
+    currentSection = key;
     expandSection(key);
-    var el = sectionEl(key);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: key === 'overview' ? 'start' : 'start' });
+    applySection(key);
     setActive(key);
     closeMenu();
+    window.scrollTo(0, 0);
   };
 
   function setActive(key) {
@@ -87,7 +105,8 @@
     var ind = document.getElementById('user-indicator');
     var slot = isAdmin ? sidebar.querySelector('.sidebar-foot') : document.getElementById('public-user-slot');
     if (ind && slot && ind.parentNode !== slot) slot.appendChild(ind);
-    if (isAdmin && currentView === 'dashboard' && !sidebar.querySelector('.is-active')) setActive('overview');
+    if (isAdmin && currentView === 'dashboard') { applySection(currentSection); setActive(currentSection); }
+    if (!isAdmin) { currentSection = 'overview'; applySection('__none__'); /* unknown key = clear all hiding */ }
     if (currentView !== 'dashboard') setActive(null);
   }
 
@@ -123,18 +142,6 @@
 
   initCollapsibles();
   syncNav();
-
-  /* scroll-spy: highlight the dashboard section nearest the top */
-  window.addEventListener('scroll', function () {
-    if (currentView !== 'dashboard' || !sidebar || !sidebar.isConnected) return;
-    var best = 'overview', bestTop = -Infinity;
-    SECTION_TITLES.forEach(function (k) {
-      var el = sectionEl(k); if (!el) return;
-      var t = el.getBoundingClientRect().top;
-      if (t <= 140 && t > bestTop) { best = k; bestTop = t; }
-    });
-    setActive(best);
-  }, { passive: true });
 
   /* ---- cursor trail: glowing particles that follow the pointer ---- */
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
