@@ -65,7 +65,8 @@ function shapeAccount(r) {
     holderType: name(f['Holder Type']), holderName: f['Holder Name'] || '', roleKey: name(f['Role Key']),
     personalEmail: f['Personal Email'] || '', mobile: f.Mobile || '', status: name(f.Status),
     forwarding: !!f['Forwarding Enabled'], forwardTo: f['Forward To'] || '', autoReply: f['Auto-reply'] || '',
-    pending: name(f['Pending Action']), lastError: f['Last Error'] || ''
+    pending: name(f['Pending Action']), lastError: f['Last Error'] || '',
+    deleting: name(f['Pending Action']) === 'Offboard' && /"mode"\s*:\s*"delete"/.test(String(f['Action Details'] || ''))
   };
 }
 
@@ -102,6 +103,23 @@ async function takenLocals() {
   const rows = await listAll(T.accounts);
   const set = new Set([...EXISTING, ...rows.map(r => (r.fields['Email Address'] || '').split('@')[0].toLowerCase()).filter(Boolean)]);
   return { set, rows };
+}
+
+/* ---- Delete button (staff accounts only) ----
+   Deleting a Google account is serious, so the server decides, not the page:
+   only a PERSONAL account held by a STAFF member, Active or Disabled, nothing else pending, never a protected
+   address (EXISTING = the pre-move mailboxes and class/office accounts, plus reserved names), never your own. */
+function evaluateDelete(fields, admin) {
+  const f = fields || {};
+  const address = clean(f['Email Address']).toLowerCase(), local = address.split('@')[0];
+  const mine = [address, clean(f['Personal Email']).toLowerCase()].includes(clean(admin && admin.email).toLowerCase());
+  if (!new RegExp('^[a-z0-9][a-z0-9._-]*@' + DOMAIN.replace('.', '\\.') + '$').test(address)) return 'This is not an ACE address.';
+  if (name(f['Holder Type']) !== 'Staff') return 'Only staff accounts can be deleted here. Board accounts are deleted from the board portal.';
+  if (name(f['Account Kind']) !== 'Personal') return 'Role addresses cannot be deleted here. They are handed over to the next person.';
+  if (mine) return 'You cannot delete your own account.';
+  if (EXISTING.includes(local) || RESERVED.includes(local) || !isLocal(local)) return address + ' is a protected address and cannot be deleted here.';
+  if (!['Active', 'Disabled'].includes(name(f.Status))) return 'Only an account that Google has already created can be deleted.';
+  return '';
 }
 
 const ACTIONS = {
@@ -179,6 +197,18 @@ const ACTIONS = {
     return { ok: true };
   },
 
+  async delete(body, admin) {
+    if (body.confirm !== 'DELETE') return { error: 'Type DELETE to confirm.' };
+    const acct = await loadAccount(body.id); if (acct.error) return acct;
+    const problem = evaluateDelete(acct.fields, admin);
+    if (problem) return { error: problem };
+    const address = acct.fields['Email Address'];
+    await patch(acct.id, { 'Pending Action': 'Offboard', 'Last Error': '',
+      'Action Details': JSON.stringify({ mode: 'delete', requestedBy: admin.email, at: new Date().toISOString() }) });
+    await log('Offboard', `Requested deletion of ${address} (${acct.fields['Holder Name'] || 'staff'})`, address, admin.email, null, acct.id);
+    return { ok: true, address };
+  },
+
   async handover(body, admin) {
     const acct = await loadAccount(body.id); if (acct.error) return acct;
     if (name(acct.fields['Account Kind']) !== 'Role') return { error: 'Only role addresses can be handed over' };
@@ -221,7 +251,7 @@ exports.handler = async function (event) {
   try {
     const a = body.action;
     let res;
-    if (['overview', 'preview', 'create', 'forwarding', 'offboard', 'handover'].includes(a)) res = await ACTIONS[a](body, admin);
+    if (['overview', 'preview', 'create', 'forwarding', 'offboard', 'handover', 'delete'].includes(a)) res = await ACTIONS[a](body, admin);
     else if (a === 'reset') res = await ACTIONS.simple(body, admin, 'Reset password', 'Reset password', null, 'Reset password for');
     else if (a === 'resend') res = await ACTIONS.simple(body, admin, 'Resend welcome', 'Resend welcome', null, 'Resend welcome for');
     else if (a === 'disable') res = await ACTIONS.simple(body, admin, 'Disable', 'Disable', null, 'Disable');
@@ -232,3 +262,5 @@ exports.handler = async function (event) {
     return json(502, { error: 'Something went wrong talking to Airtable. Nothing was changed if this was a create.' });
   }
 };
+
+exports.evaluateDelete = evaluateDelete;

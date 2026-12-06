@@ -303,3 +303,23 @@ test('sidebar shows ONE card at a time: only the chosen section is visible', asy
   await expect(page.locator('#activity-feed')).toBeHidden();
   await expect(page.locator('#sidebar [data-nav="overview"]')).toHaveClass(/is-active/);
 });
+
+test('Delete button: only on staff accounts Google has made; needs the exact word DELETE; sends the right request', async ({ page }) => {
+  const calls = await stub(page);
+  await signIn(page);
+  const card = page.locator('#email-accounts-card');
+  await expect(card).toContainText('Needs attention');
+  /* Stub rows: a board role waiting to be made, an ACTIVE staff account (name is markup), and a staff row in Error. Only the active staff row may offer Delete. */
+  await expect(card.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
+  await expect(card).toContainText('Delete is connected, for staff accounts only');
+  /* wrong word: nothing is sent */
+  const answers = ['delete', 'DELETE']; const seen = [];
+  page.on('dialog', async (d) => { seen.push(d.message().split('\n')[0]); await d.accept(answers.shift()); });
+  await card.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(calls.some(c => c.body && c.body.action === 'delete')).toBe(false);
+  await card.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => calls.some(c => c.body && c.body.action === 'delete')).toBe(true);
+  expect(calls.find(c => c.body && c.body.action === 'delete').body).toEqual({ action: 'delete', id: 'recACCT0000000002', confirm: 'DELETE' });
+  expect(seen[1]).toContain('DELETE the Google account');
+});

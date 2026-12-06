@@ -187,6 +187,7 @@
     if (a.status === 'Error') return { text: 'Needs attention', col: '#ef4444', hint: a.lastError || 'Something went wrong. Check the Google Admin console.' };
     if (a.pending === 'Create' || a.status === 'Waiting for move') return { text: 'Waiting to be created', col: '#7c3aed', hint: 'Google creates it within about 5 minutes. Press Refresh to check.' };
     if (a.status === 'Creating') return { text: 'Creating now…', col: '#3b82f6', hint: '' };
+    if (a.deleting) return { text: 'Being deleted', col: '#7c3aed', hint: 'Google removes it within about 5 minutes. Press Refresh to check.' };
     if (a.pending) return { text: 'Queued: ' + a.pending, col: '#7c3aed', hint: 'This change is not connected to Google yet. Make it in the Google Admin console.' };
     if (a.status === 'Active') return { text: 'Active', col: '#22c55e', hint: '' };
     if (a.status === 'Disabled') return { text: 'Disabled', col: '#f97316', hint: '' };
@@ -199,6 +200,8 @@
   function renderAccounts() {
     if (!state.accounts.length) return h('p', { class: 'text-sm text-gray-500 text-center py-8' }, 'No accounts requested yet. Click "New email account" above to start.');
     const live = LIVE.size > 0;
+    const canDelete = (a) => a.holderType === 'Staff' && a.kind === 'Personal' && (a.status === 'Active' || a.status === 'Disabled') && !a.pending;
+    const showActions = live || state.accounts.some(canDelete);
     const act = (name, b) => (LIVE.has(name) ? b : null);
     const rows = state.accounts.map(a => {
       const s = statusInfo(a);
@@ -207,7 +210,8 @@
           h('td', { class: 'py-2 px-2' }, h('div', { class: 'text-white text-base' }, a.address), h('div', { class: 'text-sm text-gray-500' }, a.displayName)),
           h('td', { class: 'py-2 px-2 text-base text-gray-400' }, a.kind === 'Role' ? 'Role' : a.holderType || 'Personal'),
           h('td', { class: 'py-2 px-2' }, badge(a), s.hint ? h('div', { class: 'text-sm mt-1 ' + (a.status === 'Error' ? 'text-red-400' : 'text-gray-500') }, s.hint) : null),
-          live ? h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex flex-wrap gap-1.5' },
+          showActions ? h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex flex-wrap gap-1.5' },
+            canDelete(a) ? btn('Delete', () => deleteAccount(a), 'text-red-600') : null,
             act('forwarding', btn('Forwarding', () => toggle(a.id, 'fwd'))),
             a.kind === 'Role' ? act('handover', btn('Hand over', () => toggle(a.id, 'hand'))) : act('offboard', btn('Offboard', () => toggle(a.id, 'off'))),
             act('reset', btn('Reset password', () => simple(a, 'reset', 'Send a new temporary password by text to ' + a.address + '?'))),
@@ -218,9 +222,16 @@
     return h('div', {},
       h('div', { class: 'overflow-x-auto' }, h('table', { class: 'w-full text-sm' },
         h('thead', {}, h('tr', { class: 'text-sm text-gray-500 uppercase tracking-widest border-b border-gray-800' },
-          ['Address', 'Type', 'Status'].concat(live ? ['Actions'] : []).map(t => h('th', { class: 'text-left py-2 px-2 font-medium' }, t)))),
+          ['Address', 'Type', 'Status'].concat(showActions ? ['Actions'] : []).map(t => h('th', { class: 'text-left py-2 px-2 font-medium' }, t)))),
         h('tbody', {}, rows))),
-      live ? null : h('p', { class: 'text-sm text-gray-500 mt-3' }, 'Reset password, forwarding, hand-over, offboarding and disable are not connected to Google yet. For now, make those changes in the Google Admin console (admin.google.com → Directory → Users).'));
+      live ? null : h('p', { class: 'text-sm text-gray-500 mt-3' }, 'Reset password, forwarding, hand-over, offboarding and disable are not connected to Google yet. (Delete is connected, for staff accounts only.) For now, make those changes in the Google Admin console (admin.google.com → Directory → Users).'));
+  }
+
+  async function deleteAccount(a) {
+    const typed = window.prompt('You are about to DELETE the Google account ' + a.address + (a.holderName ? ' (' + a.holderName + ')' : '') + '.\n\nTheir mailbox and files in Google are removed and they can no longer sign in. Google can restore an account for about 20 days.\n\nType DELETE (capital letters) to confirm:');
+    if (typed !== 'DELETE') { if (typed !== null) toast('Nothing was deleted, because DELETE was not typed exactly.', 'error'); return; }
+    const r = await call({ action: 'delete', id: a.id, confirm: 'DELETE' });
+    r.error ? toast(r.error, 'error') : (toast('Deletion requested. Google removes it within about 5 minutes.', 'success'), load());
   }
 
   function toggle(id, kind) { openPanel = openPanel && openPanel.id === id && openPanel.kind === kind ? null : { id, kind }; render(); }
