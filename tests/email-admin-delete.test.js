@@ -92,7 +92,7 @@ const act = async (action, id, token = tok) => {
 const accountPatch = () => writes.find((w) => w.table === 'accounts');
 
 test('disable / re-enable / reset: each queues the right Pending Action and logs it', async () => {
-  const cases = [['disable', 'Active', 'Disable'], ['reenable', 'Disabled', 'Re-enable'], ['reset', 'Active', 'Reset password']];
+  const cases = [['disable', 'Active', 'Disable'], ['reenable', 'Disabled', 'Re-enable'], ['reset', 'Active', 'Reset password'], ['resend', 'Active', 'Resend welcome']];
   for (const [action, status, pending] of cases) {
     writes = [];
     const id = mk('recSTAFF000000010', { Status: { name: status }, Mobile: '+14045550123' });
@@ -144,4 +144,22 @@ test('disable / re-enable / reset: need an admin sign-in and a real record id', 
   assert.equal((await act('disable', 'recNOTEXISTS00000')).status, 400);
   assert.equal((await act('disable', '../x')).status, 400);
   assert.equal(writes.length, 0);
+});
+
+test('resend welcome: queued only for an active staff account that has a personal email; never changes anything otherwise', async () => {
+  for (const status of ['Disabled', 'Error', 'Waiting for move']) {
+    writes = [];
+    const id = mk('recSTAFF000000020', { Status: { name: status } });
+    assert.equal((await act('resend', id)).status, 400, status);
+    assert.equal(writes.length, 0);
+  }
+  for (const v of [undefined, '', 'not-an-email']) {
+    writes = [];
+    const id = mk('recSTAFF000000021', { 'Personal Email': v });
+    const r = await act('resend', id);
+    assert.equal(r.status, 400); assert.match(r.body.error, /personal email/i); assert.equal(writes.length, 0);
+  }
+  writes = [];
+  const board = mk('recSTAFF000000022', { 'Holder Type': { name: 'Board Member' } });
+  assert.equal((await act('resend', board)).status, 400); assert.equal(writes.length, 0);
 });

@@ -17,12 +17,12 @@
   let form = { first: '', last: '', email: '', mobile: '', type: 'Staff', role: '', holderId: '' };
   /* Actions the n8n Google workers can carry out for the buttons in the row. Delete has its own button (below).
      Add a name here ('forwarding','handover','offboard','resend') when a worker supports it. */
-  const LIVE = new Set(['reset', 'disable', 'reenable']);
+  const LIVE = new Set(['reset', 'disable', 'reenable', 'resend']);
   /* Which account-changing buttons a row may show. The server checks the same rules again. */
   function rowActions(a) {
     const staffRow = a.holderType === 'Staff' && a.kind === 'Personal' && !a.pending;
     return { remove: staffRow && (a.status === 'Active' || a.status === 'Disabled'), disable: staffRow && a.status === 'Active',
-      reenable: staffRow && a.status === 'Disabled', reset: staffRow && a.status === 'Active' };
+      reenable: staffRow && a.status === 'Disabled', reset: staffRow && a.status === 'Active', resend: staffRow && a.status === 'Active' };
   }
 
   const $ = (id) => document.getElementById(id);
@@ -194,7 +194,7 @@
     if (a.pending === 'Create' || a.status === 'Waiting for move') return { text: 'Waiting to be created', col: '#7c3aed', hint: 'Google creates it within about 5 minutes. Press Refresh to check.' };
     if (a.status === 'Creating') return { text: 'Creating now…', col: '#3b82f6', hint: '' };
     if (a.deleting) return { text: 'Being deleted', col: '#7c3aed', hint: 'Google removes it within about 5 minutes. Press Refresh to check.' };
-    if (a.pending === 'Disable' || a.pending === 'Re-enable' || a.pending === 'Reset password') return { text: 'Queued: ' + a.pending, col: '#7c3aed', hint: 'Google applies it within about 5 minutes. Press Refresh to check.' };
+    if (a.pending === 'Disable' || a.pending === 'Re-enable' || a.pending === 'Reset password' || a.pending === 'Resend welcome') return { text: 'Queued: ' + a.pending, col: '#7c3aed', hint: 'Google applies it within about 5 minutes. Press Refresh to check.' };
     if (a.pending) return { text: 'Queued: ' + a.pending, col: '#7c3aed', hint: 'This change is not connected to Google yet. Make it in the Google Admin console.' };
     if (a.status === 'Active') return { text: 'Active', col: '#22c55e', hint: '' };
     if (a.status === 'Disabled') return { text: 'Disabled', col: '#f97316', hint: '' };
@@ -206,7 +206,7 @@
 
   function renderAccounts() {
     if (!state.accounts.length) return h('p', { class: 'text-sm text-gray-500 text-center py-8' }, 'No accounts requested yet. Click "New email account" above to start.');
-    const showActions = state.accounts.some(a => { const r = rowActions(a); return r.remove || r.disable || r.reenable || r.reset; });
+    const showActions = state.accounts.some(a => { const r = rowActions(a); return r.remove || r.disable || r.reenable || r.reset || r.resend; });
     const act = (name, b) => (LIVE.has(name) ? b : null);
     const rows = state.accounts.map(a => {
       const s = statusInfo(a);
@@ -217,6 +217,7 @@
           h('td', { class: 'py-2 px-2' }, badge(a), s.hint ? h('div', { class: 'text-sm mt-1 ' + (a.status === 'Error' ? 'text-red-400' : 'text-gray-500') }, s.hint) : null),
           showActions ? h('td', { class: 'py-2 px-2' }, h('div', { class: 'flex flex-wrap gap-1.5' },
             rowActions(a).reset ? act('reset', btn('Reset password', () => simple(a, 'reset', 'Set a new temporary password for ' + a.address + ' and text it to the number on file? The old password stops working.'))) : null,
+            rowActions(a).resend ? act('resend', btn('Resend welcome', () => simple(a, 'resend', 'Email the welcome message again to the personal email on file for ' + a.address + '? Their password is not changed. If they have already signed in, use Reset password instead.'))) : null,
             rowActions(a).disable ? act('disable', btn('Disable', () => simple(a, 'disable', 'Block sign-in for ' + a.address + '? Mail is kept and you can re-enable it later.'))) : null,
             rowActions(a).reenable ? act('reenable', btn('Re-enable', () => simple(a, 'reenable', 'Allow ' + a.address + ' to sign in again?'))) : null,
             rowActions(a).remove ? btn('Delete', () => deleteAccount(a), 'text-red-600') : null)) : null),
@@ -227,7 +228,7 @@
         h('thead', {}, h('tr', { class: 'text-sm text-gray-500 uppercase tracking-widest border-b border-gray-800' },
           ['Address', 'Type', 'Status'].concat(showActions ? ['Actions'] : []).map(t => h('th', { class: 'text-left py-2 px-2 font-medium' }, t)))),
         h('tbody', {}, rows))),
-      h('p', { class: 'text-sm text-gray-500 mt-3' }, 'Forwarding, hand-over, offboarding and resend welcome are not connected to Google yet. (Delete, Disable, Re-enable and Reset password are connected, for staff accounts only.) For now, make the others in the Google Admin console (admin.google.com → Directory → Users).'));
+      h('p', { class: 'text-sm text-gray-500 mt-3' }, 'Forwarding, hand-over and offboarding are not connected to Google yet. (Delete, Disable, Re-enable, Reset password and Resend welcome are connected, for staff accounts only.) For now, make the others in the Google Admin console (admin.google.com → Directory → Users).'));
   }
 
   async function deleteAccount(a) {

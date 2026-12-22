@@ -312,7 +312,7 @@ test('Delete button: only on staff accounts Google has made; needs the exact wor
   await expect(card).toContainText('Needs attention');
   /* Stub rows: a board role waiting to be made, an ACTIVE staff account (name is markup), and a staff row in Error. Only the active staff row may offer Delete. */
   await expect(card.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
-  await expect(card).toContainText('Delete, Disable, Re-enable and Reset password are connected, for staff accounts only');
+  await expect(card).toContainText('Delete, Disable, Re-enable, Reset password and Resend welcome are connected, for staff accounts only');
   /* wrong word: nothing is sent */
   const answers = ['delete', 'DELETE']; const seen = [];
   page.on('dialog', async (d) => { seen.push(d.message().split('\n')[0]); await d.accept(answers.shift()); });
@@ -344,6 +344,8 @@ test('Disable / Re-enable / Reset password: shown only where they apply, ask fir
   await expect(row('active.one@').getByRole('button', { name: 'Reset password' })).toHaveCount(1);
   await expect(row('active.one@').getByRole('button', { name: 'Re-enable' })).toHaveCount(0);
   await expect(row('active.one@').getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
+  await expect(row('active.one@').getByRole('button', { name: 'Resend welcome' })).toHaveCount(1);
+  await expect(row('off.two@').getByRole('button', { name: 'Resend welcome' })).toHaveCount(0);
   await expect(row('off.two@').getByRole('button', { name: 'Re-enable' })).toHaveCount(1);
   await expect(row('off.two@').getByRole('button', { name: 'Disable' })).toHaveCount(0);
   await expect(row('off.two@').getByRole('button', { name: 'Reset password' })).toHaveCount(0);
@@ -360,6 +362,9 @@ test('Disable / Re-enable / Reset password: shown only where they apply, ask fir
   expect(calls.find(c => c.body && c.body.action === 'disable').body).toEqual({ action: 'disable', id: 'recACCT000000000A' });
   await row('active.one@').getByRole('button', { name: 'Reset password' }).click();
   await expect.poll(() => calls.some(c => c.body && c.body.action === 'reset')).toBe(true);
+  await row('active.one@').getByRole('button', { name: 'Resend welcome' }).click();
+  await expect.poll(() => calls.some(c => c.body && c.body.action === 'resend')).toBe(true);
+  expect(calls.find(c => c.body && c.body.action === 'resend').body).toEqual({ action: 'resend', id: 'recACCT000000000A' });
   await row('off.two@').getByRole('button', { name: 'Re-enable' }).click();
   await expect.poll(() => calls.some(c => c.body && c.body.action === 'reenable')).toBe(true);
   expect(calls.find(c => c.body && c.body.action === 'reenable').body).toEqual({ action: 'reenable', id: 'recACCT000000000B' });

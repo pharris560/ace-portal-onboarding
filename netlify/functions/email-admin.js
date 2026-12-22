@@ -124,7 +124,8 @@ const STATE_RULES = {
   delete: { from: ['Active', 'Disabled'], say: 'Only an account that Google has already created can be deleted.' },
   disable: { from: ['Active'], say: 'Only an active account can be disabled.' },
   reenable: { from: ['Disabled'], say: 'Only a disabled account can be re-enabled.' },
-  reset: { from: ['Active'], say: 'A new password can only be set on an active account. Re-enable a disabled account first.' }
+  reset: { from: ['Active'], say: 'A new password can only be set on an active account. Re-enable a disabled account first.' },
+  resend: { from: ['Active'], say: 'The welcome email can only be resent for an active account.' }
 };
 function evaluateStaffAction(kind, fields, admin) {
   const problem = checkStaffTarget(fields, admin);
@@ -133,6 +134,7 @@ function evaluateStaffAction(kind, fields, admin) {
   if (!rule) return 'Unknown action.';
   if (!rule.from.includes(name((fields || {}).Status))) return rule.say;
   if (kind === 'reset' && !phone((fields || {}).Mobile)) return 'This account has no valid mobile number on file, so the temporary password cannot be texted.';
+  if (kind === 'resend' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean((fields || {})['Personal Email']))) return 'This account has no personal email on file, so there is nowhere to send the welcome email.';
   return '';
 }
 const evaluateDelete = (fields, admin) => evaluateStaffAction('delete', fields, admin);
@@ -278,7 +280,7 @@ exports.handler = async function (event) {
     let res;
     if (['overview', 'preview', 'create', 'forwarding', 'offboard', 'handover', 'delete'].includes(a)) res = await ACTIONS[a](body, admin);
     else if (a === 'reset') res = await ACTIONS.accountAction(body, admin, 'reset', 'Reset password', 'Reset password', 'Reset password for');
-    else if (a === 'resend') res = await ACTIONS.simple(body, admin, 'Resend welcome', 'Resend welcome', null, 'Resend welcome for');
+    else if (a === 'resend') res = await ACTIONS.accountAction(body, admin, 'resend', 'Resend welcome', 'Resend welcome', 'Resend welcome for');
     else if (a === 'disable') res = await ACTIONS.accountAction(body, admin, 'disable', 'Disable', 'Disable', 'Disable');
     else if (a === 'reenable') res = await ACTIONS.accountAction(body, admin, 'reenable', 'Re-enable', 'Re-enable', 'Re-enable');
     else return json(400, { error: 'Unknown action' });
